@@ -8,6 +8,8 @@ export class InputSystem {
         left: false,
         right: false,
     };
+    // Added the pause flag from the new feature set
+    private pauseJustPressed = false;
 
     constructor() {
         // We bind the event handlers to 'this' instance to ensure they
@@ -17,7 +19,6 @@ export class InputSystem {
         console.log("Input System initialized.");
     }
 
-    // 1. Added the destroy method to clean up event listeners
     public destroy() {
         window.removeEventListener('keydown', this.handleKeyDown.bind(this));
         window.removeEventListener('keyup', this.handleKeyUp.bind(this));
@@ -26,45 +27,66 @@ export class InputSystem {
 
     private handleKeyDown(e: KeyboardEvent) {
         if (e.repeat) return;
-        switch (e.key) {
-            case 'ArrowUp':
+
+        // Prevent default browser actions for game keys, now including Space
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd', ' '].includes(e.key)) {
+            e.preventDefault();
+        }
+
+        // Handle movement state
+        switch (e.key.toLowerCase()) {
+            case 'arrowup':
             case 'w':
                 this.moveState.up = true;
                 break;
-            case 'ArrowDown':
+            case 'arrowdown':
             case 's':
                 this.moveState.down = true;
                 break;
-            case 'ArrowLeft':
+            case 'arrowleft':
             case 'a':
                 this.moveState.left = true;
                 break;
-            case 'ArrowRight':
+            case 'arrowright':
             case 'd':
                 this.moveState.right = true;
                 break;
         }
+
+        // Handle pause state, now listening for Space (' ') and Escape
+        if (e.key === ' ' || e.key === 'Escape') {
+            this.pauseJustPressed = true;
+        }
     }
 
     private handleKeyUp(e: KeyboardEvent) {
-        switch (e.key) {
-            case 'ArrowUp':
+        switch (e.key.toLowerCase()) {
+            case 'arrowup':
             case 'w':
                 this.moveState.up = false;
                 break;
-            case 'ArrowDown':
+            case 'arrowdown':
             case 's':
                 this.moveState.down = false;
                 break;
-            case 'ArrowLeft':
+            case 'arrowleft':
             case 'a':
                 this.moveState.left = false;
                 break;
-            case 'ArrowRight':
+            case 'arrowright':
             case 'd':
                 this.moveState.right = false;
                 break;
         }
+    }
+
+    // New method for checking pause input
+    public getPauseInput(): boolean {
+        if (this.pauseJustPressed) {
+            this.pauseJustPressed = false; // Reset after it's been read
+            return true;
+        }
+        return false;
     }
 
     // Calculates a normalized direction vector from the current state.

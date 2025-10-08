@@ -1,7 +1,7 @@
 import { BulletSystem } from './BulletSystem';
 import { InputSystem } from './InputSystem';
 import { EchoRecorder } from './Recorder';
-import { Echo, Player, Vec2, Effect } from './types';
+import { Echo, Player, Vec2, Effect, EchoType, Star, GamePhase } from './types';
 import * as C from '@/utils/constants';
 import { nanoid } from 'nanoid';
 
@@ -12,6 +12,9 @@ export class GameEngine {
     private lastRAF = 0;
     private accumulator = 0;
     private tick = 0;
+    
+    private phase: GamePhase = 'countdown';
+    private countdownTimer = 3.5;
 
     private onGameOver: () => void;
     private onStatsUpdate: (stats: { time: number }) => void;
@@ -23,6 +26,7 @@ export class GameEngine {
     private player: Player;
     private echoes: Echo[] = [];
     private effects: Effect[] = [];
+    private stars: Star[] = [];
     private screenShakeTimer = 0;
     private screenShakeIntensity = 0;
 
@@ -39,6 +43,7 @@ export class GameEngine {
         this.bulletSystem = new BulletSystem();
         
         this.player = this.createPlayer();
+        this.createStarfield();
     }
 
     private createPlayer(): Player {
@@ -54,6 +59,32 @@ export class GameEngine {
         };
     }
 
+    private createStarfield() {
+        for (let i = 0; i < C.STAR_COUNT; i++) {
+            this.stars.push({
+                pos: {
+                    x: Math.random() * this.canvas.width,
+                    y: Math.random() * this.canvas.height,
+                },
+                vel: {
+                    x: 0,
+                    y: (Math.random() * 0.5 + 0.1) * C.STAR_MAX_SPEED,
+                },
+                radius: Math.random() * 1.5 + 0.5,
+            });
+        }
+    }
+
+    private updateStars(dt: number) {
+        for (const star of this.stars) {
+            star.pos.y += star.vel.y * dt;
+            if (star.pos.y > this.canvas.height) {
+                star.pos.y = 0;
+                star.pos.x = Math.random() * this.canvas.width;
+            }
+        }
+    }
+
     public start() {
         if (this.running) return;
         this.running = true;
@@ -66,18 +97,36 @@ export class GameEngine {
         this.input.destroy();
     }
 
+    private togglePause() {
+        if (this.phase === 'playing') {
+            this.phase = 'paused';
+        } else if (this.phase === 'paused') {
+            this.phase = 'playing';
+            this.lastRAF = performance.now();
+        }
+    }
+
     private raf(now: number) {
         if (!this.running) return;
 
-        const delta = (now - this.lastRAF) / 1000;
-        this.lastRAF = now;
-        this.accumulator += delta;
+        // THE FIX: We check for pause input on every frame, even when paused.
+        if (this.input.getPauseInput()) {
+            this.togglePause();
+        }
 
-        const tickDuration = 1 / C.TICK_RATE;
-        while (this.accumulator >= tickDuration) {
-            this.updateTick(tickDuration);
-            this.accumulator -= tickDuration;
-            this.tick++;
+        if (this.phase !== 'paused') {
+            const delta = (now - this.lastRAF) / 1000;
+            this.lastRAF = now;
+            this.accumulator += delta;
+
+            const tickDuration = 1 / C.TICK_RATE;
+            while (this.accumulator >= tickDuration) {
+                this.updateTick(tickDuration);
+                this.accumulator -= tickDuration;
+                if (this.phase === 'playing') {
+                    this.tick++;
+                }
+            }
         }
         
         this.render();
@@ -85,52 +134,65 @@ export class GameEngine {
     }
 
     private updateTick(dt: number) {
-        if (this.screenShakeTimer > 0) {
-            this.screenShakeTimer -= dt;
-        }
-
+        this.updateStars(dt);
         this.updateEffects(dt);
 
-        if (this.player.deathAnimTimer && this.player.deathAnimTimer > 0) {
-            this.player.deathAnimTimer -= dt;
-            if (this.player.deathAnimTimer <= 0) {
-                this.stop();
-                this.onGameOver();
-            }
-            return;
+        switch (this.phase) {
+            case 'countdown':
+                this.countdownTimer -= dt;
+                if (this.countdownTimer <= 0.5) {
+                    this.phase = 'playing';
+                }
+                break;
+            
+            case 'playing':
+                if (this.screenShakeTimer > 0) {
+                    this.screenShakeTimer -= dt;
+                }
+
+                if (this.player.deathAnimTimer && this.player.deathAnimTimer > 0) {
+                    this.player.deathAnimTimer -= dt;
+                    if (this.player.deathAnimTimer <= 0) {
+                        this.phase = 'gameOver';
+                        this.stop();
+                        this.onGameOver();
+                    }
+                    return;
+                }
+
+                if (!this.player.alive) return;
+
+                const moveDir = this.input.getMovementDirection();
+                this.player.vel.x = moveDir.x * this.player.speed;
+                this.player.vel.y = moveDir.y * this.player.speed;
+                this.player.pos.x += this.player.vel.x * dt;
+                this.player.pos.y += this.player.vel.y * dt;
+
+                if (moveDir.x !== 0 || moveDir.y !== 0) {
+                    this.player.angle = Math.atan2(moveDir.y, moveDir.x);
+                }
+
+                this.clampToBounds(this.player.pos);
+                this.recorder.record({
+                    tick: this.tick,
+                    x: this.player.pos.x,
+                    y: this.player.pos.y,
+                    dirX: moveDir.x,
+                    dirY: moveDir.y,
+                });
+
+                this.timeSinceLastEcho += dt;
+                if (this.timeSinceLastEcho >= C.ECHO_INTERVAL) {
+                    this.spawnEcho();
+                    this.timeSinceLastEcho = 0;
+                }
+                
+                this.updateEchoes(dt);
+                this.bulletSystem.update(dt, this.canvas.width, this.canvas.height);
+                this.checkCollisions();
+                this.onStatsUpdate({ time: this.tick / C.TICK_RATE });
+                break;
         }
-
-        if (!this.player.alive) return;
-
-        const moveDir = this.input.getMovementDirection();
-        this.player.vel.x = moveDir.x * this.player.speed;
-        this.player.vel.y = moveDir.y * this.player.speed;
-        this.player.pos.x += this.player.vel.x * dt;
-        this.player.pos.y += this.player.vel.y * dt;
-
-        if (moveDir.x !== 0 || moveDir.y !== 0) {
-            this.player.angle = Math.atan2(moveDir.y, moveDir.x);
-        }
-
-        this.clampToBounds(this.player.pos);
-        this.recorder.record({
-            tick: this.tick,
-            x: this.player.pos.x,
-            y: this.player.pos.y,
-            dirX: moveDir.x,
-            dirY: moveDir.y,
-        });
-
-        this.timeSinceLastEcho += dt;
-        if (this.timeSinceLastEcho >= C.ECHO_INTERVAL) {
-            this.spawnEcho();
-            this.timeSinceLastEcho = 0;
-        }
-        
-        this.updateEchoes(dt);
-        this.bulletSystem.update(dt, this.canvas.width, this.canvas.height);
-        this.checkCollisions();
-        this.onStatsUpdate({ time: this.tick / C.TICK_RATE });
     }
 
     private updateEchoes(dt: number) {
@@ -149,7 +211,9 @@ export class GameEngine {
                     echo.spawnAnimTimer -= dt;
                     if (echo.spawnAnimTimer <= 0) {
                         echo.state = 'shadowing';
-                        this.bulletSystem.spawnRadialBurst(echo.pos, C.BULLETS_PER_ECHO);
+                        if (echo.type === 'burst') {
+                            this.bulletSystem.spawnRadialBurst(echo.pos, C.BURST_BULLET_COUNT);
+                        }
                     }
                 }
                 continue;
@@ -161,19 +225,37 @@ export class GameEngine {
 
             if (echo.state === 'telling') {
                 if (ageInSeconds >= C.ECHO_SHADOW_DURATION + 0.3) {
-                    echo.state = 'homing';
+                    if (echo.type === 'dasher') {
+                        echo.state = 'dashing';
+                        echo.dashTarget = { ...playerPos };
+                    } else {
+                        echo.state = 'homing';
+                        if (echo.type === 'spiral') {
+                            echo.spiralAngle = Math.random() * Math.PI * 2;
+                            echo.fireCooldown = 0;
+                        }
+                    }
                 }
                 continue;
             }
-    
+            
             if (echo.state === 'shadowing') {
-                if (echo.pathIndex < echo.path.length - 1) {
-                    echo.pathIndex++;
-                }
+                if (echo.pathIndex < echo.path.length - 1) echo.pathIndex++;
                 const targetSample = echo.path[echo.pathIndex];
                 echo.pos.x = targetSample.x;
                 echo.pos.y = targetSample.y;
+            } else if (echo.state === 'dashing') {
+                const dirX = echo.dashTarget!.x - echo.pos.x;
+                const dirY = echo.dashTarget!.y - echo.pos.y;
+                const dist = Math.sqrt(dirX * dirX + dirY * dirY);
+                if (dist > 10) {
+                    const normX = dirX / dist;
+                    const normY = dirY / dist;
+                    echo.pos.x += normX * C.DASHER_SPEED * dt;
+                    echo.pos.y += normY * C.DASHER_SPEED * dt;
+                }
             } else if (echo.state === 'homing') {
+                const homingSpeed = echo.type === 'spiral' ? C.SPIRAL_HOMING_SPEED : C.ECHO_HOMING_SPEED;
                 const dirX = playerPos.x - echo.pos.x;
                 const dirY = playerPos.y - echo.pos.y;
                 const dist = Math.sqrt(dirX * dirX + dirY * dirY);
@@ -181,8 +263,22 @@ export class GameEngine {
                 if (dist > 1) {
                     const normX = dirX / dist;
                     const normY = dirY / dist;
-                    echo.pos.x += normX * C.ECHO_HOMING_SPEED * dt;
-                    echo.pos.y += normY * C.ECHO_HOMING_SPEED * dt;
+                    echo.pos.x += normX * homingSpeed * dt;
+                    echo.pos.y += normY * homingSpeed * dt;
+                }
+
+                if (echo.type === 'spiral' && echo.spiralAngle !== undefined) {
+                    if (echo.fireCooldown! <= 0) {
+                        echo.spiralAngle += 0.5;
+                        const vel = {
+                            x: Math.cos(echo.spiralAngle) * C.SPIRAL_BULLET_SPEED,
+                            y: Math.sin(echo.spiralAngle) * C.SPIRAL_BULLET_SPEED,
+                        };
+                        this.bulletSystem.spawnBullet(echo.pos, vel);
+                        echo.fireCooldown = C.SPIRAL_FIRE_RATE;
+                    } else {
+                        echo.fireCooldown! -= dt;
+                    }
                 }
             }
         }
@@ -192,8 +288,19 @@ export class GameEngine {
         const path = this.recorder.getLastNSeconds(C.ECHO_SHADOW_DURATION);
         if (path.length === 0) return;
 
+        const rand = Math.random();
+        let type: EchoType;
+        if (rand < 0.4) {
+            type = 'burst';
+        } else if (rand < 0.7) {
+            type = 'dasher';
+        } else {
+            type = 'spiral';
+        }
+
         const newEcho: Echo = {
             id: nanoid(),
+            type: type,
             spawnTick: this.tick,
             state: 'spawning',
             pos: { x: path[0].x, y: path[0].y },
@@ -272,6 +379,7 @@ export class GameEngine {
     private render() {
         const ctx = this.ctx;
         ctx.save();
+
         if (this.screenShakeTimer > 0) {
             const dx = (Math.random() - 0.5) * this.screenShakeIntensity;
             const dy = (Math.random() - 0.5) * this.screenShakeIntensity;
@@ -281,12 +389,45 @@ export class GameEngine {
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
         
+        this.drawStarfield();
+
         this.drawPlayer();
         this.drawEchoes();
         this.bulletSystem.render(ctx);
         this.drawEffects();
 
         ctx.restore();
+
+        if (this.phase === 'countdown') {
+            const num = Math.ceil(this.countdownTimer - 0.5);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 128px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(num > 0 ? num.toString() : 'GO!', this.canvas.width / 2, this.canvas.height / 2);
+        } else if (this.phase === 'paused') {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 64px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('PAUSED', this.canvas.width / 2, this.canvas.height / 2);
+        }
+    }
+
+    private drawStarfield() {
+        const ctx = this.ctx;
+        for (const star of this.stars) {
+            ctx.beginPath();
+            ctx.arc(star.pos.x, star.pos.y, star.radius, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(255, 255, 255, ${star.vel.y / C.STAR_MAX_SPEED})`;
+            ctx.fill();
+        }
     }
 
     private drawEffects() {
@@ -344,16 +485,18 @@ export class GameEngine {
         const ctx = this.ctx;
         for (const echo of this.echoes) {
             if (echo.state === 'spawning') {
-                if (Math.floor(this.tick / 4) % 2 !== 0) {
-                    continue;
-                }
+                if (Math.floor(this.tick / 4) % 2 !== 0) continue;
             }
 
             if (echo.state === 'telling') {
                 if (this.tick % 10 < 5) {
                     ctx.fillStyle = '#FFFFFF';
                     ctx.beginPath();
-                    ctx.arc(echo.pos.x, echo.pos.y, C.ECHO_RADIUS + 4, 0, Math.PI * 2);
+                    if (echo.type === 'dasher' && echo.dashTarget) {
+                        ctx.arc(echo.dashTarget.x, echo.dashTarget.y, 10, 0, Math.PI * 2);
+                    } else {
+                        ctx.arc(echo.pos.x, echo.pos.y, C.ECHO_RADIUS + 4, 0, Math.PI * 2);
+                    }
                     ctx.fill();
                 }
             }
@@ -367,15 +510,44 @@ export class GameEngine {
                 opacity = Math.max(0, timeToFade / fadeDuration);
             }
     
-            ctx.beginPath();
-            ctx.arc(echo.pos.x, echo.pos.y, C.ECHO_RADIUS, 0, Math.PI * 2);
+            ctx.save();
+            ctx.translate(echo.pos.x, echo.pos.y);
+            
+            ctx.fillStyle = echo.state === 'spawning' ? `rgba(255, 100, 100, 0.7)` : `rgba(255, 0, 0, ${0.5 * opacity})`;
+            ctx.strokeStyle = `rgba(255, 150, 150, ${opacity})`;
+            ctx.lineWidth = 2;
 
-            if (echo.state === 'spawning') {
-                ctx.fillStyle = `rgba(255, 100, 100, 0.7)`;
-            } else {
-                ctx.fillStyle = `rgba(255, 0, 0, ${0.5 * opacity})`;
+            ctx.beginPath();
+            switch (echo.type) {
+                case 'dasher':
+                    ctx.moveTo(0, -C.ECHO_RADIUS);
+                    ctx.lineTo(C.ECHO_RADIUS * 0.7, 0);
+                    ctx.lineTo(0, C.ECHO_RADIUS);
+                    ctx.lineTo(-C.ECHO_RADIUS * 0.7, 0);
+                    ctx.closePath();
+                    break;
+                case 'spiral':
+                    const spikes = 5;
+                    const outerRadius = C.ECHO_RADIUS * 1.2;
+                    const innerRadius = C.ECHO_RADIUS * 0.6;
+                    const step = Math.PI / spikes;
+                    ctx.moveTo(0, -outerRadius);
+                    for (let i = 0; i < spikes; i++) {
+                        ctx.rotate(step);
+                        ctx.lineTo(0, -innerRadius);
+                        ctx.rotate(step);
+                        ctx.lineTo(0, -outerRadius);
+                    }
+                    ctx.closePath();
+                    break;
+                case 'burst':
+                default:
+                    ctx.arc(0, 0, C.ECHO_RADIUS, 0, Math.PI * 2);
+                    break;
             }
             ctx.fill();
+            if (echo.type !== 'burst') ctx.stroke();
+            ctx.restore();
         }
     }
 }

@@ -1,5 +1,8 @@
 export type Vec2 = { x: number; y: number };
 
+// A new type to manage the game's overall state
+export type GamePhase = 'countdown' | 'playing' | 'paused' | 'gameOver';
+
 export interface Player {
   id: string;
   pos: Vec2;
@@ -19,17 +22,22 @@ export type RecordedSample = {
   dirY: number;
 };
 
-// We add a new 'telling' state for the echo's homing warning
-export type EchoState = 'spawning' | 'telling' | 'shadowing' | 'homing';
+export type EchoState = 'spawning' | 'telling' | 'shadowing' | 'homing' | 'dashing';
+
+export type EchoType = 'burst' | 'dasher' | 'spiral';
 
 export interface Echo {
   id: string;
+  type: EchoType;
   spawnTick: number;
   state: EchoState;
   pos: Vec2;
   path: RecordedSample[];
   pathIndex: number;
   spawnAnimTimer?: number;
+  dashTarget?: Vec2;
+  spiralAngle?: number;
+  fireCooldown?: number;
 }
 
 export interface Bullet {
@@ -39,12 +47,17 @@ export interface Bullet {
   radius: number;
 }
 
-// A new type for visual effects like explosions
 export interface Effect {
   id: string;
   pos: Vec2;
   radius: number;
-  life: number; // in seconds
+  life: number;
   maxLife: number;
+}
+
+export interface Star {
+  pos: Vec2;
+  vel: Vec2;
+  radius: number;
 }
 

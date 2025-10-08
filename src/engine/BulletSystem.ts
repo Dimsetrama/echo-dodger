@@ -4,44 +4,40 @@ import { nanoid } from 'nanoid';
 
 export class BulletSystem {
     public bullets: Bullet[] = [];
-    private canvasWidth = 0;
-    private canvasHeight = 0;
 
-    // The constructor is now simpler
-    constructor() {}
-
-    // We pass dimensions to the update method
     public update(dt: number, canvasWidth: number, canvasHeight: number) {
-        this.canvasWidth = canvasWidth;
-        this.canvasHeight = canvasHeight;
-
         this.bullets = this.bullets.filter(bullet => {
             bullet.pos.x += bullet.vel.x * dt;
             bullet.pos.y += bullet.vel.y * dt;
             // Remove bullet if it goes off-screen
-            return bullet.pos.x > 0 && bullet.pos.x < this.canvasWidth &&
-                   bullet.pos.y > 0 && bullet.pos.y < this.canvasHeight;
+            return bullet.pos.x > 0 && bullet.pos.x < canvasWidth &&
+                   bullet.pos.y > 0 && bullet.pos.y < canvasHeight;
         });
+    }
+
+    // This is the new method for spawning a single bullet
+    public spawnBullet(pos: Vec2, vel: Vec2) {
+        const newBullet: Bullet = {
+            id: nanoid(),
+            pos: { ...pos },
+            vel: { ...vel },
+            radius: C.BULLET_RADIUS,
+        };
+        this.bullets.push(newBullet);
     }
 
     public spawnRadialBurst(center: Vec2, count: number) {
         const angleStep = (Math.PI * 2) / count;
         for (let i = 0; i < count; i++) {
             const angle = i * angleStep;
-            const newBullet: Bullet = {
-                id: nanoid(), // 1. Added the missing 'id'
-                pos: { x: center.x, y: center.y },
-                vel: {
-                    x: Math.cos(angle) * C.BULLET_SPEED,
-                    y: Math.sin(angle) * C.BULLET_SPEED,
-                },
-                radius: C.BULLET_RADIUS,
+            const vel = {
+                x: Math.cos(angle) * C.BULLET_SPEED,
+                y: Math.sin(angle) * C.BULLET_SPEED,
             };
-            this.bullets.push(newBullet);
+            this.spawnBullet(center, vel);
         }
     }
 
-    // 2. Added the missing render method
     public render(ctx: CanvasRenderingContext2D) {
         ctx.fillStyle = '#FFFF00'; // Yellow bullets
         for (const bullet of this.bullets) {
