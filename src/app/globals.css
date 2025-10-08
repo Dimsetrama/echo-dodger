@@ -1,26 +1,14 @@
-@import "tailwindcss";
+@import "tailwindcss/utilities";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* This is the key to preventing scrolling. 
+  It forces the root elements to take up exactly 100% of the viewport height and hides any overflow.
+*/
+html, body {
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  /* This removes any default browser margin that causes the white sliver */
+  margin: 0;
+  padding: 0;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
-}
